@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AirMouse live map</title>
+<style>
+body{margin:30px auto;padding:0 20px;max-width:920px;background:#131922;color:#edf3fa;font:16px system-ui}
+h1{margin-bottom:8px}p{color:#cbd5e1}canvas{width:100%;height:auto;background:#9ba4ad;border-radius:8px}
+</style>
+<h1>AirMouse live map</h1>
+<p id="status" role="status">Connecting to the Pi…</p>
+<canvas id="view" aria-label="Live occupancy map showing walls, open space and the LiDAR pose"></canvas>
+<p>Black = wall · White = clear · Gray = unknown · Blue arrow = LiDAR pose · Green = latest A* path</p>
+<script>
+const canvas = document.getElementById('view');
+const status = document.getElementById('status');
+const ctx = canvas.getContext('2d');
+const raster = document.createElement('canvas');
+const pixels = raster.getContext('2d');
+async function refresh() {
+  try {
+    const response = await fetch('/state', {signal: AbortSignal.timeout(2500)});
+    if (!response.ok) throw new Error(response.status);
+    const state = await response.json();
+    if (!state.map) { status.textContent = 'Waiting for /map'; return; }
+    const [w,h,r,ox,oy,data] = state.map;
+    raster.width=w; raster.height=h;
+    const image=pixels.createImageData(w,h);
+    for(let y=0;y<h;y++) for(let x=0;x<w;x++){
+      const value=data[y*w+x], i=((h-1-y)*w+x)*4;
+      const shade=value<0?154:value>=50?20:246;
+      image.data.set([shade,shade,shade,255],i);
+    }
+    pixels.putImageData(image,0,0);
+    canvas.width=900; canvas.height=540;
+    const scale=Math.min(880/w,520/h);
+    const dx=(900-w*scale)/2,dy=(540-h*scale)/2;
+    const point=(x,y)=>[dx+(x-ox)*scale/r,dy+(h-(y-oy)/r)*scale];
+    ctx.imageSmoothingEnabled=false;
+    ctx.drawImage(raster,dx,dy,w*scale,h*scale);
+    if(state.path.length>1){
+      ctx.beginPath();ctx.moveTo(...point(...state.path[0]));
+      for(const pair of state.path.slice(1))ctx.lineTo(...point(...pair));
+      ctx.lineWidth=3;ctx.strokeStyle='#009455';ctx.stroke();
+    }
+    if(state.pose){
+      ctx.save();ctx.translate(...point(...state.pose));ctx.rotate(-state.pose[2]);
+      ctx.beginPath();ctx.moveTo(13,0);ctx.lineTo(-8,-7);ctx.lineTo(-8,7);ctx.closePath();
+      ctx.fillStyle='#0b64df';ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke();ctx.restore();
+    }
+    status.textContent=(state.age>5?'Map update delayed':'Map connected')+' · '+(r*100).toFixed(0)+' cm cells';
+  } catch { status.textContent='Viewer connection lost'; }
+  finally { setTimeout(refresh,600); }
+}
+refresh();
+</script>
+</html>
